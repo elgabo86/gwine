@@ -1,8 +1,8 @@
 diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
-index 110404c274c..ce0457189aa 100644
+index c730a7c..e15feb8 100644
 --- a/dlls/ntdll/unix/signal_x86_64.c
 +++ b/dlls/ntdll/unix/signal_x86_64.c
-@@ -562,6 +562,16 @@ void set_process_instrumentation_callback( void *callback )
+@@ -566,6 +566,16 @@ void set_process_instrumentation_callback( void *callback )
      server_leave_uninterrupted_section( &instrumentation_callback_mutex, &sigset );
  }
  
@@ -19,9 +19,9 @@ index 110404c274c..ce0457189aa 100644
  struct xcontext
  {
      CONTEXT c;
-@@ -2049,6 +2059,20 @@ static void sigsys_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+@@ -2060,6 +2070,20 @@ static void handle_syscall_opcode( ucontext_t *sigcontext )
+ {
      extern const void *__wine_syscall_dispatcher_prolog_end_ptr;
-     ucontext_t *ucontext = init_handler( sigcontext );
      struct syscall_frame *frame = get_syscall_frame();
 +    ucontext_t *ctx = sigcontext;
 +    
@@ -38,9 +38,9 @@ index 110404c274c..ce0457189aa 100644
 +        //MESSAGE("SyscallBypassMagic!\n");
 +    }
  
-     TRACE_(seh)("SIGSYS, rax %#llx, rip %#llx.\n", RAX_sig(ucontext), RIP_sig(ucontext));
+     TRACE_(seh)( "rax %#lx, rip %#lx.\n", (long)RAX_sig(sigcontext), (long)RIP_sig(sigcontext) );
  
-@@ -2683,6 +2707,90 @@ static inline BOOL check_invalid_gsbase( ucontext_t *ucontext )
+@@ -2549,6 +2573,90 @@ static inline BOOL check_invalid_gsbase( ucontext_t *ucontext )
      return TRUE;
  }
  
@@ -56,7 +56,7 @@ index 110404c274c..ce0457189aa 100644
 +    //unsigned char* user_shared_data = (unsigned char*)0x7ffe0000;
 +    
 +    if (mprotect(page_start, page_size, PROT_READ | PROT_WRITE) == -1) {
-+        MESSAGE("Failed to make kuser_shared_data writable: %s\n", strerror(errno));
++        MESSAGE("Failed to make kuser_shared_data writable\n");
 +        return;
 +    }
 +    
@@ -131,10 +131,10 @@ index 110404c274c..ce0457189aa 100644
  
  /**********************************************************************
   *		segv_handler
-@@ -2696,6 +2804,108 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
-     struct xcontext context;
-     void *steamclient_addr = NULL;
+@@ -2570,6 +2678,108 @@ static void segv_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+         return;
  
+     init_handler( sigcontext );
 +    unsigned int leaf;
 +    unsigned int subleaf;
 +    ucontext_t *uc;
@@ -240,9 +240,9 @@ index 110404c274c..ce0457189aa 100644
      rec.ExceptionAddress = (void *)RIP_sig(ucontext);
      save_context( &context, ucontext );
  
-@@ -3129,6 +3339,67 @@ static void *mac_thread_gsbase(void)
+@@ -2988,6 +3198,67 @@ void signal_free_thread( TEB *teb )
+     if (teb->WowTebOffset && !fs32_sel) ldt_free_entry( thread_data->fs );
  }
- #endif
  
 +// Function to detect CPU vendor at startup
 +static void detect_cpu_vendor(void) {
@@ -307,8 +307,8 @@ index 110404c274c..ce0457189aa 100644
 +}
  
  /**********************************************************************
-  *		signal_init_process
-@@ -3181,6 +3452,8 @@ void signal_init_process(void)
+  *		signal_disable_syscall_dispatch
+@@ -3087,6 +3358,8 @@ void signal_init_process(void)
      if (sigaction( SIGTRAP, &sig_act, NULL ) == -1) goto error;
      sig_act.sa_sigaction = segv_handler;
      if (sigaction( SIGSEGV, &sig_act, NULL ) == -1) goto error;
@@ -316,4 +316,4 @@ index 110404c274c..ce0457189aa 100644
 +    syscall(SYS_arch_prctl, ARCH_SET_CPUID, 0);
      if (sigaction( SIGILL, &sig_act, NULL ) == -1) goto error;
      if (sigaction( SIGBUS, &sig_act, NULL ) == -1) goto error;
- #ifdef __APPLE__
+ #if defined(__APPLE__) || defined(__linux__)
