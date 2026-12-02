@@ -1,34 +1,81 @@
-Subject: [PATCH] advapi32: report the real Unix user name in LookupAccountSidW
+Subject: [PATCH] advapi32: report the real Unix user name
 
-Valve moved the "steamuser" hardcode from GetUserNameA/W to LookupAccountSidW
-(case RID 1000, "first user account") in dlls/advapi32/security.c, so Wine
-now resolves the token SID to that literal instead of the Unix user name. Read
-WINEUSERNAME (set by ntdll from the real user) and fall back to "steamuser"
-when it is unset (services, non-interactive contexts).
+Valve replaced GetUserNameA/W with stubs that always return "steamuser"
+(dlls/advapi32/advapi.c), and LookupAccountSidW case 1000 now delegates to
+GetUserNameW, so the profile directory, ProfileImagePath and account lookups
+all report that literal. Read WINEUSERNAME (set by ntdll from the real Unix
+user) and fall back to "steamuser" when it is unset, empty or too long
+(services, non-interactive contexts). Adds lmcons.h for UNLEN.
 
-diff --git a/dlls/advapi32/security.c b/dlls/advapi32/security.c
-index 0b424ac..3164dfb 100644
---- a/dlls/advapi32/security.c
-+++ b/dlls/advapi32/security.c
-@@ -872,6 +872,7 @@ LookupAccountSidW(
-     SID_NAME_USE use = 0;
-     LPWSTR computer_name = NULL;
-     LPWSTR account_name = NULL;
-+    WCHAR user_name[UNLEN + 1];
+diff --git a/dlls/advapi32/advapi.c b/dlls/advapi32/advapi.c
+index 127cec5..ac5beb1 100644
+--- a/dlls/advapi32/advapi.c
++++ b/dlls/advapi32/advapi.c
+@@ -30,6 +30,7 @@
+ #include "winternl.h"
+ #include "winerror.h"
+ #include "wincred.h"
++#include "lmcons.h"
+ #include "wct.h"
+ #include "perflib.h"
  
-     TRACE("(%s,sid=%s,%p,%p(%lu),%p,%p(%lu),%p)\n",
- 	  debugstr_w(system),debugstr_sid(sid),
-@@ -960,7 +961,12 @@ LookupAccountSidW(
-                             ac = L"RAS and IAS Servers";
-                             break;
-                         case 1000:	/* first user account */
--                            ac = L"steamuser";
-+                            /* gwine: use the real Unix user name instead of the
-+                             * hardcoded "steamuser" Valve left in LookupAccountSidW. */
-+                            if (!GetEnvironmentVariableW( L"WINEUSERNAME", user_name,
-+                                                          ARRAY_SIZE(user_name) ))
-+                                wcscpy( user_name, L"steamuser" );
-+                            ac = user_name;
-                             break;
-                         default:
-                             dm = NULL;
+@@ -45,13 +46,25 @@ WINE_DEFAULT_DEBUG_CHANNEL(advapi);
+ BOOL WINAPI GetUserNameA( LPSTR name, LPDWORD size )
+ {
+     static const char steamuserA[] = {'s','t','e','a','m','u','s','e','r',0};
+-    if(*size < ARRAY_SIZE(steamuserA)){
++    char user_name[UNLEN + 1];
++    const char *user = steamuserA;
++    DWORD len, ret;
++
++    /* gwine: report the real Unix user name instead of the hardcoded
++     * "steamuser" (WINEUSERNAME is set by ntdll from the real user). */
++    ret = GetEnvironmentVariableA( "WINEUSERNAME", user_name, ARRAY_SIZE(user_name) );
++    if (ret > 0 && ret < ARRAY_SIZE(user_name))
++        user = user_name;
++
++    len = strlen( user );
++    if (*size < len + 1)
++    {
+         SetLastError( ERROR_INSUFFICIENT_BUFFER );
+-        *size = ARRAY_SIZE(steamuserA);
++        *size = len + 1;
+         return FALSE;
+     }
+-    memcpy(name, steamuserA, sizeof(steamuserA));
+-    *size = ARRAY_SIZE(steamuserA);
++    memcpy( name, user, len + 1 );
++    *size = len + 1;
+     return TRUE;
+ }
+ 
+@@ -61,13 +74,25 @@ BOOL WINAPI GetUserNameA( LPSTR name, LPDWORD size )
+ BOOL WINAPI GetUserNameW( LPWSTR name, LPDWORD size )
+ {
+     static const WCHAR steamuserW[] = {'s','t','e','a','m','u','s','e','r',0};
+-    if(*size < ARRAY_SIZE(steamuserW)){
++    WCHAR user_name[UNLEN + 1];
++    const WCHAR *user = steamuserW;
++    DWORD len, ret;
++
++    /* gwine: report the real Unix user name instead of the hardcoded
++     * "steamuser" (WINEUSERNAME is set by ntdll from the real user). */
++    ret = GetEnvironmentVariableW( L"WINEUSERNAME", user_name, ARRAY_SIZE(user_name) );
++    if (ret > 0 && ret < ARRAY_SIZE(user_name))
++        user = user_name;
++
++    len = wcslen( user );
++    if (*size < len + 1)
++    {
+         SetLastError( ERROR_INSUFFICIENT_BUFFER );
+-        *size = ARRAY_SIZE(steamuserW);
++        *size = len + 1;
+         return FALSE;
+     }
+-    memcpy(name, steamuserW, sizeof(steamuserW));
+-    *size = ARRAY_SIZE(steamuserW);
++    memcpy( name, user, (len + 1) * sizeof(WCHAR) );
++    *size = len + 1;
+     return TRUE;
+ }
+ 
